@@ -20,7 +20,6 @@
             },
             {
               "fieldLabel": "Phone number",
-              "fieldType": "number",
               "placeholder": "9876543210",
               "requiredField": true
             },
@@ -114,7 +113,7 @@
     },
     {
       "parameters": {
-        "jsCode": "for (const item of $input.all()) {\n  const data = item.json;\n\n  // EMAIL\n  data[\"normalized_email\"] = String(data[\"Email address\"] ?? \"\")\n    .trim()\n    .toLowerCase()\n    .replace(/\\s+/g, \"\");\n\n  // Email username (before @)\n  const emailPrefix = data[\"normalized_email\"]\n    .split(\"@\")[0]\n    .replace(/[^a-z0-9]/g, \"\");\n\n  // PHONE\n  const phone = String(data[\"Phone number\"] ?? \"\")\n    .replace(/\\D/g, \"\");\n\n  data[\"normalized_phone\"] =\n    phone.length === 10 ? \"91\" + phone : phone;\n\n  // LINKEDIN\n  data[\"normalized_linkedin\"] = String(data[\"LinkedIn profile\"] ?? \"\")\n    .trim()\n    .toLowerCase()\n    .replace(/^https?:\\/\\//, \"\")\n    .replace(/^www\\./, \"\")\n    .replace(/\\/$/, \"\")\n    .split(\"?\")[0];\n\n  // CURRENT DATE\n  const now = new Date();\n\n  data[\"Applied_Date\"] = now.toLocaleString(\"en-IN\", {\n    timeZone: \"Asia/Kolkata\",\n    year: \"numeric\",\n    month: \"2-digit\",\n    day: \"2-digit\",\n    hour: \"2-digit\",\n    minute: \"2-digit\",\n    second: \"2-digit\",\n    hour12: false,\n  });\n\n  // CAND_ID\n  const last10 = data[\"normalized_phone\"].slice(-10);\n  const day = String(now.getDate()).padStart(2, \"0\");\n  const month = String(now.getMonth() + 1).padStart(2, \"0\");\n  const year = now.getFullYear();\n\n  data[\"Cand_ID\"] =\n    `CAND-${emailPrefix}-${last10}-${day}${month}${year}`;\n}\n\n// Pass binary data through\nreturn $input.all().map(item => ({\n  json: item.json,\n  binary: item.binary\n}));"
+        "jsCode": "for (const item of $input.all()) {\n  const data = item.json;\n\n  // EMAIL\n  data[\"normalized_email\"] = String(data[\"Email address\"] ?? \"\")\n    .trim()\n    .toLowerCase()\n    .replace(/\\s+/g, \"\")\n    // strip Gmail \"+alias\" and dot variations so user+x@gmail.com / u.ser@gmail.com\n    // can't bypass duplicate detection\n    .replace(/^([^@]+)@(gmail\\.com|googlemail\\.com)$/, (m, local, domain) =>\n      `${local.split(\"+\")[0].replace(/\\./g, \"\")}@${domain}`\n    );\n\n  // Email username (before @)\n  const emailPrefix = data[\"normalized_email\"]\n    .split(\"@\")[0]\n    .replace(/[^a-z0-9]/g, \"\");\n\n  // PHONE\n  const phone = String(data[\"Phone number\"] ?? \"\")\n    .replace(/\\D/g, \"\");\n\n  data[\"normalized_phone\"] =\n    phone.length === 10 ? \"91\" + phone : phone;\n\n  // LINKEDIN\n  data[\"normalized_linkedin\"] = String(data[\"LinkedIn profile\"] ?? \"\")\n    .trim()\n    .toLowerCase()\n    .replace(/^https?:\\/\\//, \"\")\n    .replace(/^www\\./, \"\")\n    .replace(/\\/$/, \"\")\n    .split(\"?\")[0];\n\n  // CURRENT DATE — always computed in IST so it matches Applied_Date and\n  // doesn't drift relative to the server's local/UTC clock near midnight.\n  const now = new Date();\n\n  data[\"Applied_Date\"] = now.toLocaleString(\"en-IN\", {\n    timeZone: \"Asia/Kolkata\",\n    year: \"numeric\",\n    month: \"2-digit\",\n    day: \"2-digit\",\n    hour: \"2-digit\",\n    minute: \"2-digit\",\n    second: \"2-digit\",\n    hour12: false,\n  });\n\n  const istMonthNum = now.toLocaleString(\"en-US\", { timeZone: \"Asia/Kolkata\", month: \"2-digit\" });\n  const istMonthShort = now.toLocaleString(\"en-US\", { timeZone: \"Asia/Kolkata\", month: \"short\" });\n  const istYear = now.toLocaleString(\"en-US\", { timeZone: \"Asia/Kolkata\", year: \"numeric\" });\n\n  // SHEET TAB — pinned once per application (e.g. \"Jun-2026\") and reused by\n  // every node throughout the recruitment pipeline. Recomputing \"current\n  // month\" with new Date() at each later step would target the wrong tab\n  // (or one that doesn't exist yet) once an interview process crosses a\n  // calendar-month boundary.\n  data[\"Sheet_Tab\"] = `${istMonthShort}-${istYear}`;\n\n  // CAND_ID — scoped to month, not day, so a candidate re-applying later in\n  // the same month is correctly recognised as a duplicate (\"one application\n  // per candidate per month\" policy).\n  const last10 = data[\"normalized_phone\"].slice(-10);\n\n  data[\"Cand_ID\"] =\n    `CAND-${emailPrefix}-${last10}-${istMonthNum}${istYear}`;\n}\n\n// Pass binary data through\nreturn $input.all().map(item => ({\n  json: item.json,\n  binary: item.binary\n}));"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -139,7 +138,7 @@
         "sheetName": {
           "__rl": true,
           "mode": "name",
-          "value": "={{ new Date().toLocaleString(\"en-US\", { month: \"short\" }) + \"-\" + new Date().getFullYear() }}"
+          "value": "={{ $('Normalize Candidate Data').item.json.Sheet_Tab }}"
         },
         "columns": {
           "mappingMode": "defineBelow",
@@ -156,7 +155,7 @@
             "Expected_CTC (in LPA)": "={{ $('Normalize Candidate Data').item.json[\"Expected CTC (in LPA)\"] }}",
             "Current_CTC (in LPA)": "={{ $('Normalize Candidate Data').item.json.Current_CTC }}",
             "Status": "Applied",
-            "Resume_URL": "={{ $json.webViewLink }}",
+            "Resume_URL": "={{ $('Upload Resume to Drive').item.json.webViewLink }}",
             "Applied_Date": "={{ $('Normalize Candidate Data').item.json.Applied_Date }}"
           },
           "matchingColumns": [],
@@ -357,7 +356,7 @@
         },
         "sheetName": {
           "__rl": true,
-          "value": "={{ new Date().toLocaleString('en-US', { month: 'short' }) + '-' + new Date().getFullYear() }}",
+          "value": "={{ $('Normalize Candidate Data').item.json.Sheet_Tab }}",
           "mode": "name"
         },
         "filtersUI": {
@@ -494,7 +493,7 @@
         },
         "sheetName": {
           "__rl": true,
-          "value": "={{ new Date().toLocaleString('en-US', { month: 'short' }) + '-' + new Date().getFullYear() }}",
+          "value": "={{ $('Normalize Candidate Data').item.json.Sheet_Tab }}",
           "mode": "name"
         },
         "columns": {
@@ -720,6 +719,40 @@
     },
     {
       "parameters": {
+        "operation": "share",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $json.id }}",
+          "mode": "id"
+        },
+        "permissionsUi": {
+          "permissionsValues": {
+            "role": "reader",
+            "type": "anyone"
+          }
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        -13728,
+        1088
+      ],
+      "id": "share-resume-drive-0001",
+      "name": "Share Resume on Drive",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "wVYCAvGFnWWdTFlp",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
         "sendTo": "={{ $json.Email_Address }}",
         "subject": "=Application Received Successfully, {{ $json[\"Full_Name\"] }} – Your Profile Is Under Review",
         "message": "=<!DOCTYPE html>\n<html>\n<head>\n  <meta charset=\"UTF-8\">\n  <style>\n    body {\n      font-family: Arial, sans-serif;\n      font-size: 14px;\n      color: #222222;\n      background-color: #f4f4f4;\n      margin: 0;\n      padding: 0;\n    }\n    .wrapper {\n      max-width: 620px;\n      margin: 30px auto;\n      background-color: #ffffff;\n      border: 1px solid #dddddd;\n      border-radius: 6px;\n      overflow: hidden;\n    }\n    .header {\n      background-color: #1a3c5e;\n      padding: 28px 36px;\n    }\n    .header h1 {\n      margin: 0;\n      font-size: 20px;\n      color: #ffffff;\n      font-weight: 600;\n      letter-spacing: 0.3px;\n    }\n    .header p {\n      margin: 4px 0 0 0;\n      font-size: 13px;\n      color: #a8c4e0;\n    }\n    .body {\n      padding: 30px 36px;\n    }\n    .body p {\n      line-height: 1.8;\n      margin: 0 0 16px 0;\n      text-align: left;\n      color: #333333;\n    }\n    .section-title {\n      font-size: 12px;\n      font-weight: bold;\n      text-transform: uppercase;\n      letter-spacing: 0.8px;\n      color: #1a3c5e;\n      border-bottom: 2px solid #1a3c5e;\n      padding-bottom: 6px;\n      margin: 24px 0 14px 0;\n    }\n    .detail-table {\n      width: 100%;\n      border-collapse: collapse;\n      font-size: 14px;\n      margin-bottom: 20px;\n    }\n    .detail-table tr {\n      border-bottom: 1px solid #f0f0f0;\n    }\n    .detail-table td {\n      padding: 9px 6px;\n      text-align: left;\n      vertical-align: top;\n    }\n    .detail-table td:first-child {\n      color: #777777;\n      width: 160px;\n      font-size: 13px;\n      white-space: nowrap;\n    }\n    .detail-table td:last-child {\n      color: #222222;\n      font-weight: 500;\n    }\n    .status-badge {\n      display: inline-block;\n      background-color: #fff8e1;\n      color: #b45309;\n      border: 1px solid #fcd34d;\n      border-radius: 12px;\n      padding: 3px 12px;\n      font-size: 12px;\n      font-weight: bold;\n    }\n    .note-box {\n      background-color: #f0f6ff;\n      border-left: 4px solid #1a3c5e;\n      border-radius: 0 4px 4px 0;\n      padding: 14px 18px;\n      font-size: 13px;\n      color: #444444;\n      line-height: 1.7;\n      margin: 20px 0;\n    }\n    .footer {\n      background-color: #f8f8f8;\n      border-top: 1px solid #eeeeee;\n      padding: 20px 36px;\n      font-size: 13px;\n      color: #555555;\n      text-align: left;\n      line-height: 1.8;\n    }\n    .footer strong {\n      color: #1a3c5e;\n    }\n  </style>\n</head>\n<body>\n\n  <div class=\"wrapper\">\n\n    <!-- HEADER -->\n    <div class=\"header\">\n      <h1>Application Received</h1>\n      <p>DRC Systems – HR Recruitment Team</p>\n    </div>\n\n    <!-- BODY -->\n    <div class=\"body\">\n\n      <p>Dear <strong>{{ $json[\"Full_Name\"] }}</strong>,</p>\n\n      <p>\n        Thank you for your interest in joining <strong>DRC Systems</strong> and for\n        taking the time to submit your application.\n      </p>\n\n      <p>\n        We are pleased to inform you that your application has been\n        <strong>successfully received</strong> and is now under review by our\n        recruitment team.\n      </p>\n\n      <!-- APPLICATION DETAILS -->\n      <div class=\"section-title\">Application Details</div>\n      <table class=\"detail-table\">\n        <tr>\n          <td>Candidate ID</td>\n          <td>{{ $json[\"Cand_ID\"] }}</td>\n        </tr>\n        <tr>\n          <td>Full Name</td>\n          <td>{{ $json[\"Full_Name\"] }}</td>\n        </tr>\n        <tr>\n          <td>Email Address</td>\n          <td>{{ $json[\"Email_Address\"] }}</td>\n        </tr>\n        <tr>\n          <td>Phone Number</td>\n          <td>{{ $json[\"Phone_Number\"] }}</td>\n        </tr>\n        <tr>\n          <td>Preferred Role</td>\n          <td>{{ $json[\"Preferred_Role\"] }}</td>\n        </tr>\n        <tr>\n          <td>Application Status</td>\n          <td><span class=\"status-badge\">Under Review</span></td>\n        </tr>\n      </table>\n\n      <!-- NOTE -->\n      <div class=\"note-box\">\n        Our HR team will carefully review your profile against our current\n        opportunities. If your qualifications and experience match our\n        requirements, we will contact you regarding the next steps in the\n        recruitment process.\n      </div>\n\n      <p>\n        We appreciate your interest in DRC Systems and kindly request your\n        patience while we complete the evaluation process.\n      </p>\n\n      <p>\n        If you have any questions or need to update any information related\n        to your application, please feel free to reply to this email.\n      </p>\n\n      <p>\n        Thank you once again for considering DRC Systems as a part of your\n        career journey. We wish you all the best and look forward to\n        connecting with you.\n      </p>\n\n    </div>\n\n    <!-- FOOTER -->\n    <div class=\"footer\">\n      Warm regards,<br>\n      <strong>HR Recruitment Team</strong><br>\n      DRC Systems<br>\n      <a href=\"mailto:swapna@drcsystems.com\" style=\"color:#1a3c5e;\">swapna@drcsystems.com</a>\n    </div>\n\n  </div>\n\n</body>\n</html>",
@@ -823,7 +856,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Form data\nconst candidate = $('Job Application Form').first().json;\n\n// Preferred role selected by candidate\nconst preferredRole = candidate[\"Preferred role\"].trim().toLowerCase();\n\n// All jobs from Google Sheet\nconst jobs = $('Fetch Job Description').all();\n\n// Find matching job\nconst match = jobs.find(job =>\n  String(job.json.Job_Title).trim().toLowerCase() === preferredRole\n);\n\nif (!match) {\n  throw new Error(`No matching job found for: ${preferredRole}`);\n}\n\nreturn [{\n  json: {\n    candidate: candidate,\n\n    job: {\n      job_title: match.json.Job_Title,\n      experience_required: match.json.Experience_Required,\n      job_requirements: match.json.Job_Requirements\n    }\n  }\n}];"
+        "jsCode": "// Form data\nconst candidate = $('Job Application Form').first().json;\n\n// Preferred role selected by candidate\nconst preferredRole = candidate[\"Preferred role\"].trim().toLowerCase();\n\n// All jobs from Google Sheet\nconst jobs = $('Fetch Job Description').all();\n\n// Find matching job\nconst match = jobs.find(job =>\n  String(job.json.Job_Title).trim().toLowerCase() === preferredRole\n);\n\n// Don't hard-crash the execution if the Job Description sheet has no row for\n// this role (e.g. a new dropdown option without a matching sheet entry) — by\n// this point the candidate has already been emailed \"Application Received\",\n// so a thrown error here would silently strand them with no screening and no\n// one notified. Instead, flag it clearly so HR sees the gap in the approval\n// email they already receive and can fix the sheet / decide manually.\nconst job = match\n  ? {\n      job_title: match.json.Job_Title,\n      experience_required: match.json.Experience_Required,\n      job_requirements: match.json.Job_Requirements\n    }\n  : {\n      job_title: candidate[\"Preferred role\"],\n      experience_required: \"N/A\",\n      job_requirements: `⚠️ No matching row found in the Job Description sheet for \"${candidate[\"Preferred role\"]}\". HR must verify this candidate's fit manually — AI screening below is based on form details and resume only, without job-specific requirements.`\n    };\n\nreturn [{\n  json: {\n    candidate: candidate,\n    job,\n    job_match_error: !match\n  }\n}];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -987,7 +1020,7 @@
         },
         "sheetName": {
           "__rl": true,
-          "value": "={{ new Date().toLocaleString('en-US', { month: 'short' }) + '-' + new Date().getFullYear() }}",
+          "value": "={{ $('Normalize Candidate Data').item.json.Sheet_Tab }}",
           "mode": "name"
         },
         "columns": {
@@ -1198,7 +1231,7 @@
     },
     {
       "parameters": {
-        "sendTo": "manthanlp3204@gmail.com",
+        "sendTo": "manthan.patel.edunova@gmail.com",
         "subject": "=HR Approval Required – {{ $('Normalize Candidate Data').item.json[\"Full name\"] }} | {{ $json[\"suggested_role\"] }} | Score: {{ $json[\"overall_score\"] }}/100",
         "message": "=<!DOCTYPE html>\n<html>\n<head>\n  <meta charset=\"UTF-8\">\n  <style>\n    body {\n      font-family: Arial, sans-serif;\n      font-size: 14px;\n      color: #222222;\n      background-color: #f4f4f4;\n      margin: 0;\n      padding: 0;\n    }\n    .wrapper {\n      max-width: 620px;\n      margin: 30px auto;\n      background-color: #ffffff;\n      border: 1px solid #dddddd;\n      border-radius: 6px;\n      overflow: hidden;\n    }\n    .header {\n      background-color: #1a3c5e;\n      padding: 28px 36px;\n    }\n    .header h1 {\n      margin: 0;\n      font-size: 20px;\n      color: #ffffff;\n      font-weight: 600;\n      letter-spacing: 0.3px;\n    }\n    .header p {\n      margin: 4px 0 0 0;\n      font-size: 13px;\n      color: #a8c4e0;\n    }\n    .body {\n      padding: 30px 36px;\n    }\n    .body p {\n      line-height: 1.8;\n      margin: 0 0 16px 0;\n      text-align: left;\n      color: #333333;\n    }\n    .section-title {\n      font-size: 12px;\n      font-weight: bold;\n      text-transform: uppercase;\n      letter-spacing: 0.8px;\n      color: #1a3c5e;\n      border-bottom: 2px solid #1a3c5e;\n      padding-bottom: 6px;\n      margin: 24px 0 14px 0;\n    }\n    .detail-table {\n      width: 100%;\n      border-collapse: collapse;\n      font-size: 14px;\n      margin-bottom: 8px;\n    }\n    .detail-table tr {\n      border-bottom: 1px solid #f0f0f0;\n    }\n    .detail-table td {\n      padding: 9px 6px;\n      text-align: left;\n      vertical-align: top;\n    }\n    .detail-table td:first-child {\n      color: #777777;\n      width: 170px;\n      font-size: 13px;\n      white-space: nowrap;\n    }\n    .detail-table td:last-child {\n      color: #222222;\n      font-weight: 500;\n    }\n    .badge {\n      display: inline-block;\n      padding: 3px 10px;\n      border-radius: 12px;\n      font-size: 12px;\n      font-weight: bold;\n    }\n    .badge-green  { background-color: #d4edda; color: #155724; }\n    .badge-blue   { background-color: #d1ecf1; color: #0c5460; }\n    .badge-orange { background-color: #fff3cd; color: #856404; }\n    .summary-box {\n      background-color: #f0f6ff;\n      border-left: 4px solid #1a3c5e;\n      border-radius: 0 4px 4px 0;\n      padding: 14px 18px;\n      font-size: 13px;\n      color: #333333;\n      line-height: 1.8;\n      margin: 6px 0 20px 0;\n    }\n    .action-box {\n      background-color: #fffbe6;\n      border: 1px solid #ffe58f;\n      border-radius: 6px;\n      padding: 16px 20px;\n      font-size: 13px;\n      color: #444444;\n      line-height: 1.8;\n      margin-top: 6px;\n    }\n    .resume-btn {\n      display: inline-block;\n      margin-top: 10px;\n      padding: 9px 20px;\n      background-color: #1a3c5e;\n      color: #ffffff !important;\n      text-decoration: none;\n      border-radius: 4px;\n      font-size: 13px;\n      font-weight: bold;\n    }\n    .footer {\n      background-color: #f8f8f8;\n      border-top: 1px solid #eeeeee;\n      padding: 20px 36px;\n      font-size: 13px;\n      color: #555555;\n      text-align: left;\n      line-height: 1.8;\n    }\n    .footer strong {\n      color: #1a3c5e;\n    }\n  </style>\n</head>\n<body>\n\n  <div class=\"wrapper\">\n\n    <!-- HEADER -->\n    <div class=\"header\">\n      <h1>HR Approval Required</h1>\n      <p>AI Candidate Screening Report – DRC Systems</p>\n    </div>\n\n    <!-- BODY -->\n    <div class=\"body\">\n\n      <p>Hello <strong>HR Team</strong>,</p>\n      <p>\n        A new candidate application has been processed through the AI screening\n        pipeline and requires your approval to proceed further.\n      </p>\n\n      <!-- CANDIDATE DETAILS -->\n      <div class=\"section-title\">Candidate Details</div>\n      <table class=\"detail-table\">\n        <tr>\n          <td>Candidate ID</td>\n          <td>{{ $('Normalize Candidate Data').item.json[\"Cand_ID\"] }}</td>\n        </tr>\n        <tr>\n          <td>Name</td>\n          <td>{{ $('Normalize Candidate Data').item.json[\"Full name\"] }}</td>\n        </tr>\n        <tr>\n          <td>Email</td>\n          <td>{{ $('Normalize Candidate Data').item.json[\"Email address\"] }}</td>\n        </tr>\n        <tr>\n          <td>Phone</td>\n          <td>{{ $('Normalize Candidate Data').item.json[\"Phone number\"] }}</td>\n        </tr>\n        <tr>\n          <td>LinkedIn</td>\n          <td>{{ $('Normalize Candidate Data').item.json[\"LinkedIn profile\"] }}</td>\n        </tr>\n        <tr>\n          <td>Current Company</td>\n          <td>{{ $('Normalize Candidate Data').item.json[\"Current company\"] }}</td>\n        </tr>\n        <tr>\n          <td>Current Role</td>\n          <td>{{ $('Normalize Candidate Data').item.json[\"Current designation\"] }}</td>\n        </tr>\n        <tr>\n          <td>Experience</td>\n          <td>{{ $('Normalize Candidate Data').item.json[\"Total experience (years)\"] }} Years</td>\n        </tr>\n        <tr>\n          <td>Preferred Role</td>\n          <td>{{ $('Normalize Candidate Data').item.json[\"Preferred role\"] }}</td>\n        </tr>\n        <tr>\n          <td>Expected CTC</td>\n          <td>{{ $('Normalize Candidate Data').item.json[\"Expected CTC (in LPA)\"] }} LPA</td>\n        </tr>\n        <tr>\n          <td>Current CTC</td>\n          <td>{{ $('Normalize Candidate Data').item.json[\"Current_CTC\"] }} LPA</td>\n        </tr>\n        <tr>\n          <td>Applied Date</td>\n          <td>{{ $('Normalize Candidate Data').item.json[\"Applied_Date\"] }}</td>\n        </tr>\n      </table>\n\n      <!-- AI SCREENING RESULTS -->\n      <div class=\"section-title\">AI Screening Results</div>\n      <table class=\"detail-table\">\n        <tr>\n          <td>Overall Score</td>\n          <td><strong>{{ $json[\"overall_score\"] }} / 100</strong></td>\n        </tr>\n        <tr>\n          <td>Experience Score</td>\n          <td>{{ $json[\"experience_score\"] }} / 100</td>\n        </tr>\n        <tr>\n          <td>Technical Score</td>\n          <td>{{ $json[\"technical_score\"] }} / 100</td>\n        </tr>\n        <tr>\n          <td>Candidate Fit</td>\n          <td><span class=\"badge badge-green\">{{ $json[\"candidate_fit\"] }}</span></td>\n        </tr>\n        <tr>\n          <td>Next Round</td>\n          <td><span class=\"badge badge-blue\">{{ $json[\"next_round\"] }}</span></td>\n        </tr>\n        <tr>\n          <td>Suggested Role</td>\n          <td>{{ $json[\"suggested_role\"] }}</td>\n        </tr>\n        <tr>\n          <td>Recommendation</td>\n          <td><span class=\"badge badge-orange\">{{ $json[\"recommendation\"] }}</span></td>\n        </tr>\n        <tr>\n          <td>Matching Skills</td>\n          <td>{{ $json[\"matching_skills\"].join(\", \") }}</td>\n        </tr>\n        <tr>\n          <td>Missing Skills</td>\n          <td>{{ $json[\"missing_skills\"].join(\", \") }}</td>\n        </tr>\n      </table>\n\n      <!-- AI SUMMARY -->\n      <div class=\"section-title\">AI Summary</div>\n      <div class=\"summary-box\">\n        {{ $json[\"hr_summary\"] }}\n      </div>\n\n      <!-- RESUME -->\n      <div class=\"section-title\">Candidate Resume</div>\n      <p style=\"margin-bottom: 6px;\">Click the button below to view the candidate's submitted resume:</p>\n      <a class=\"resume-btn\" href=\"{{ $('Upload Resume to Drive').item.json.webContentLink }}\">View Resume</a>\n\n      <!-- ACTION REQUIRED -->\n      <div class=\"section-title\" style=\"margin-top: 28px;\">Action Required</div>\n      <div class=\"action-box\">\n        Please review the candidate profile and click <strong>Approve</strong> or\n        <strong>Reject</strong> using the buttons below to proceed to the next round.\n      </div>\n\n    </div>\n\n    <!-- FOOTER -->\n    <div class=\"footer\">\n      This is an automated email generated by the AI Recruitment Pipeline.<br><br>\n      Regards,<br>\n      <strong>AI Recruitment System</strong><br>\n      DRC Systems\n    </div>\n\n  </div>\n\n</body>\n</html>",
         "options": {}
@@ -1323,6 +1356,52 @@
           },
           "conditions": [
             {
+              "id": "guard-hr-cond-0001",
+              "leftValue": "={{ $json.messages.length }}",
+              "rightValue": 1,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -11136,
+        1264
+      ],
+      "id": "guard-hr-if-0001",
+      "name": "Has New HR Reply?"
+    },
+    {
+      "parameters": {
+        "jsCode": "let hr_reply_attempts = 0;\ntry { hr_reply_attempts = $('Loop Guard – HR Reply').first().json.hr_reply_attempts || 0; } catch (e) {}\nreturn [{ json: { reply_found: false, hr_reply_attempts } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -10896,
+        1344
+      ],
+      "id": "guard-hr-skip-0001",
+      "name": "Skip AI – No New HR Reply"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
               "id": "reply-found-cond-001",
               "leftValue": "={{ $json.reply_found }}",
               "rightValue": true,
@@ -1371,7 +1450,7 @@
         },
         "sheetName": {
           "__rl": true,
-          "value": "={{ new Date().toLocaleString('en-US', { month: 'short' }) + '-' + new Date().getFullYear() }}",
+          "value": "={{ $('Normalize Candidate Data').item.json.Sheet_Tab }}",
           "mode": "name"
         },
         "columns": {
@@ -1452,7 +1531,7 @@
     },
     {
       "parameters": {
-        "jsCode": "\n// This node sits before \"Email Candidate – Share Availability\"\n// It is reached from two paths:\n//   Path A (round 1): Parse Approval Details → Update Sheet – Shortlisted → here\n//   Path B (round N): Increment Round → Update Sheet – Next Round → here\n// Both paths carry: cand_id, cand_email, cand_name, total_rounds, current_round, interviewer_email\n\nconst j = $input.first().json;\nreturn [{\n  json: {\n    cand_id:           j.cand_id           || $('Extract Approval Details').first().json.cand_id,\n    cand_email:        j.cand_email        || $('Extract Approval Details').first().json.cand_email,\n    cand_name:         j.cand_name         || $('Extract Approval Details').first().json.cand_name,\n    total_rounds:      j.total_rounds      || $('Extract Approval Details').first().json.total_rounds,\n    current_round:     j.current_round     || $('Extract Approval Details').first().json.current_round,\n    interviewer_email: j.interviewer_email || $('Extract Approval Details').first().json.interviewer_email,\n    role:              $('Job Application Form').first().json['Preferred role'],\n    resume_url:        $('Upload Resume to Drive').first().json.webContentLink\n  }\n}];\n"
+        "jsCode": "\n// This node sits before \"Email Candidate – Share Availability\"\n// It is reached from two paths:\n//   Path A (round 1): Parse Approval Details → Update Sheet – Shortlisted → here\n//   Path B (round N): Increment Round → Update Sheet – Next Round → here\n//\n// IMPORTANT: \"Update Sheet – Next Round\" only returns the columns it wrote\n// (Cand_ID, Current_Round, Status, Total_Rounds — capitalised sheet headers),\n// so reading $input directly loses cand_email/cand_name/interviewer_email/role\n// and the capitalised keys never match the lowercase lookups below.\n// Pull the authoritative data straight from the upstream code nodes instead.\n\nlet source;\ntry {\n  // Round 2+: \"Increment Round Number\" has already executed in this run\n  // and carries the correctly incremented current_round plus all candidate fields.\n  source = $('Increment Round Number').first().json;\n} catch (e) {\n  // Round 1: \"Increment Round Number\" hasn't run yet, use the approval data.\n  source = $('Extract Approval Details').first().json;\n}\n\nreturn [{\n  json: {\n    cand_id:           source.cand_id,\n    cand_email:        source.cand_email,\n    cand_name:         source.cand_name,\n    total_rounds:      source.total_rounds,\n    current_round:     source.current_round,\n    interviewer_email: source.interviewer_email,\n    role:              $('Job Application Form').first().json['Preferred role'],\n    resume_url:        $('Upload Resume to Drive').first().json.webContentLink\n  }\n}];\n"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -1658,6 +1737,52 @@
           },
           "conditions": [
             {
+              "id": "guard-slots-cond-0001",
+              "leftValue": "={{ $json.messages.length }}",
+              "rightValue": 1,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -7968,
+        1120
+      ],
+      "id": "guard-slots-if-0001",
+      "name": "Has New Candidate Reply?"
+    },
+    {
+      "parameters": {
+        "jsCode": "let slot_attempts = 0;\ntry { slot_attempts = $('Loop Guard – Candidate Slots').first().json.slot_attempts || 0; } catch (e) {}\nreturn [{ json: { reply_found: false, slot_attempts } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -7728,
+        1200
+      ],
+      "id": "guard-slots-skip-0001",
+      "name": "Skip AI – No New Candidate Reply"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
               "id": "6b15cb29-d696-4491-9375-48d095424bf6",
               "leftValue": "={{ $json.reply_found }}",
               "rightValue": true,
@@ -1694,7 +1819,7 @@
         },
         "sheetName": {
           "__rl": true,
-          "value": "={{ new Date().toLocaleString('en-US', { month: 'short' }) + '-' + new Date().getFullYear() }}",
+          "value": "={{ $('Normalize Candidate Data').item.json.Sheet_Tab }}",
           "mode": "name"
         },
         "columns": {
@@ -1841,7 +1966,7 @@
             {
               "id": "2b1d38c2-26c9-46a5-b106-5499dadf4bbf",
               "name": "slot1",
-              "value": "={{ $('Save Slot Email Thread ID').first().json.slot1 || $('Extract Candidate Slots').first().json.slot1 }}",
+              "value": "={{ $('Extract Candidate Slots').first().json.slot1 }}",
               "type": "string"
             },
             {
@@ -1946,6 +2071,52 @@
           },
           "conditions": [
             {
+              "id": "guard-pick-cond-0001",
+              "leftValue": "={{ $json.messages.length }}",
+              "rightValue": 1,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -6048,
+        1008
+      ],
+      "id": "guard-pick-if-0001",
+      "name": "Has New HR Slot-Pick Reply?"
+    },
+    {
+      "parameters": {
+        "jsCode": "let slot_pick_attempts = 0;\ntry { slot_pick_attempts = $('Loop Guard – HR Slot Pick').first().json.slot_pick_attempts || 0; } catch (e) {}\nreturn [{ json: { reply_found: false, slot_pick_attempts } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -5808,
+        1088
+      ],
+      "id": "guard-pick-skip-0001",
+      "name": "Skip AI – No New Slot-Pick Reply"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
               "id": "e2eab44f-26c6-4115-a852-3ef4923f56a2",
               "leftValue": "={{ $json.reply_found }}",
               "rightValue": true,
@@ -1982,7 +2153,7 @@
         },
         "sheetName": {
           "__rl": true,
-          "value": "={{ new Date().toLocaleString('en-US', { month: 'short' }) + '-' + new Date().getFullYear() }}",
+          "value": "={{ $('Normalize Candidate Data').item.json.Sheet_Tab }}",
           "mode": "name"
         },
         "columns": {
@@ -2068,8 +2239,8 @@
           "value": "primary",
           "mode": "list"
         },
-        "start": "={{ $('Extract Chosen Slot').item.json.chosen_slot }}",
-        "end": "={{ $('Extract Chosen Slot').item.json.chosen_slot }}",
+        "start": "={{ $('Extract Chosen Slot').item.json.chosen_slot_start_iso }}",
+        "end": "={{ $('Extract Chosen Slot').item.json.chosen_slot_end_iso }}",
         "additionalFields": {
           "attendees": [
             "={{ $('Extract Chosen Slot').item.json.interviewer_email }}",
@@ -2080,8 +2251,8 @@
               "conferenceSolution": "hangoutsMeet"
             }
           },
-          "description": "==Candidate: {{ $('Extract Chosen Slot').first().json.cand_name }}\nRole: {{ $('Extract Chosen Slot').first().json.role }}\nRound: {{ $('Extract Chosen Slot').first().json.current_round }} of {{ $('Extract Chosen Slot').first().json.total_rounds }}\nAI Score: {{ $('Parse AI Screening Report').first().json.overall_score }}/100\nRecommendation: {{ $('Parse AI Screening Report').first().json.recommendation }}",
-          "summary": "==Round {{ $('Extract Chosen Slot').first().json.current_round }} Interview – {{ $('Extract Chosen Slot').first().json.cand_name }} | {{ $('Extract Chosen Slot').first().json.role }}"
+          "description": "=Candidate: {{ $('Extract Chosen Slot').first().json.cand_name }}\nRole: {{ $('Extract Chosen Slot').first().json.role }}\nRound: {{ $('Extract Chosen Slot').first().json.current_round }} of {{ $('Extract Chosen Slot').first().json.total_rounds }}\nAI Score: {{ $('Parse AI Screening Report').first().json.overall_score }}/100\nRecommendation: {{ $('Parse AI Screening Report').first().json.recommendation }}",
+          "summary": "=Round {{ $('Extract Chosen Slot').first().json.current_round }} Interview – {{ $('Extract Chosen Slot').first().json.cand_name }} | {{ $('Extract Chosen Slot').first().json.role }}"
         }
       },
       "type": "n8n-nodes-base.googleCalendar",
@@ -2252,6 +2423,52 @@
           },
           "conditions": [
             {
+              "id": "guard-result-cond-0001",
+              "leftValue": "={{ $json.messages.length }}",
+              "rightValue": 1,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -3680,
+        880
+      ],
+      "id": "guard-result-if-0001",
+      "name": "Has New Interviewer Reply?"
+    },
+    {
+      "parameters": {
+        "jsCode": "let result_attempts = 0;\ntry { result_attempts = $('Loop Guard – Round Result').first().json.result_attempts || 0; } catch (e) {}\nreturn [{ json: { reply_found: false, result_attempts } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3440,
+        960
+      ],
+      "id": "guard-result-skip-0001",
+      "name": "Skip AI – No New Interviewer Reply"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
               "id": "91b7a617-b95a-40b4-b269-576f61cbc634",
               "leftValue": "={{ $json.reply_found }}",
               "rightValue": true,
@@ -2288,7 +2505,7 @@
         },
         "sheetName": {
           "__rl": true,
-          "value": "={{ new Date().toLocaleString('en-US', { month: 'short' }) + '-' + new Date().getFullYear() }}",
+          "value": "={{ $('Normalize Candidate Data').item.json.Sheet_Tab }}",
           "mode": "name"
         },
         "columns": {
@@ -2462,7 +2679,7 @@
         },
         "sheetName": {
           "__rl": true,
-          "value": "={{ new Date().toLocaleString('en-US', { month: 'short' }) + '-' + new Date().getFullYear() }}",
+          "value": "={{ $('Normalize Candidate Data').item.json.Sheet_Tab }}",
           "mode": "name"
         },
         "columns": {
@@ -2556,7 +2773,7 @@
         },
         "sheetName": {
           "__rl": true,
-          "value": "={{ new Date().toLocaleString('en-US', { month: 'short' }) + '-' + new Date().getFullYear() }}",
+          "value": "={{ $('Normalize Candidate Data').item.json.Sheet_Tab }}",
           "mode": "name"
         },
         "columns": {
@@ -2673,7 +2890,7 @@
         },
         "sheetName": {
           "__rl": true,
-          "value": "={{ new Date().toLocaleString('en-US', { month: 'short' }) + '-' + new Date().getFullYear() }}",
+          "value": "={{ $('Normalize Candidate Data').item.json.Sheet_Tab }}",
           "mode": "name"
         },
         "columns": {
@@ -2757,8 +2974,7 @@
         "rule": {
           "interval": [
             {
-              "field": "months",
-              "triggerAtDayOfMonth": 29,
+              "field": "days",
               "triggerAtHour": 3
             }
           ]
@@ -2775,7 +2991,7 @@
     },
     {
       "parameters": {
-        "jsCode": "\nconst now = new Date();\n// Move to next month\nconst next = new Date(now.getFullYear(), now.getMonth() + 1, 1);\n\nconst monthName = next.toLocaleString('en-US', { month: 'short' }); // e.g. \"Jul\"\nconst year = next.getFullYear();                                      // e.g. 2026\nconst sheetName = `${monthName}-${year}`;                            // \"Jul-2026\"\n\nreturn [{ json: { sheet_name: sheetName, month: monthName, year } }];\n"
+        "jsCode": "\n// Trigger fires daily at 3am. Work entirely in IST so \"last day of month\"\n// matches the business's timezone, not the server's local/UTC clock.\nconst now = new Date();\nconst istNow = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));\nconst istTomorrow = new Date(istNow.getTime() + 24 * 60 * 60 * 1000);\n\n// Only continue if today truly is the last day of the month in IST.\n// This avoids depending on a fixed day-of-month (e.g. 29), which silently\n// skips February in non-leap years and never creates the March tab.\nif (istNow.getMonth() === istTomorrow.getMonth()) {\n  return [];\n}\n\n// Move to next month\nconst next = new Date(istNow.getFullYear(), istNow.getMonth() + 1, 1);\n\nconst monthName = next.toLocaleString('en-US', { month: 'short' }); // e.g. \"Jul\"\nconst year = next.getFullYear();                                      // e.g. 2026\nconst sheetName = `${monthName}-${year}`;                            // \"Jul-2026\"\n\nreturn [{ json: { sheet_name: sheetName, month: monthName, year } }];\n"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -2886,7 +3102,7 @@
         "messages": {
           "values": [
             {
-              "content": "=You are an AI assistant that parses HR email replies for a recruitment automation system.\n\nThe HR has replied to an email thread. Extract the raw reply text (before any quoted content) from the Gmail thread below.\n\nThread messages count: {{ $input.first().json.messages.length }}\nFirst reply snippet: {{ $input.first().json.messages[1]?.snippet || '' }}\n\nThe HR was asked to reply with either APPROVE or REJECT (they may have spelling mistakes like \"apporve\", \"approv\", \"aprove\", \"rejecct\", \"rejct\", etc.).\nThey may also optionally include:\n- Number of interview rounds (e.g. \"2 rounds\", \"3round\", \"2 rnd\")\n- Interviewer email (e.g. \"interviewer: tech@drcsystems.com\", \"INTRVIEWER: hr@drcsystems.com\")\n\nInstructions:\n- Detect the intent even with typos, abbreviations, or mixed case\n- Extract total_rounds as integer (default 2 if not mentioned, min 2 max 4)\n- Extract interviewer_email if mentioned (default \"hr@drcsystems.com\" if not found)\n- If no reply exists (messages.length <= 1), set reply_found to false\n- Return ONLY valid JSON. No markdown. No code blocks. No explanations.\n\nReturn EXACTLY this JSON:\n{\n  \"reply_found\": true,\n  \"action\": \"approve\",\n  \"total_rounds\": 2,\n  \"interviewer_email\": \"hr@drcsystems.com\",\n  \"raw_text\": \"\",\n  \"confidence\": \"high\"\n}\n\naction must be exactly: \"approve\", \"reject\", or \"unknown\"\nconfidence must be: \"high\", \"medium\", or \"low\"\nIf reply_found is false, set action to \"unknown\", total_rounds to 2, interviewer_email to \"hr@drcsystems.com\""
+              "content": "=You are an AI assistant that parses HR email replies for a recruitment automation system.\n\nThe HR has replied to an email thread. Extract the raw reply text (before any quoted content) from the Gmail thread below.\n\nThread messages count: {{ $input.first().json.messages.length }}\nLatest reply snippet: {{ $input.first().json.messages[$input.first().json.messages.length - 1]?.snippet || '' }}\n\nThe HR was asked to reply with either APPROVE or REJECT (they may have spelling mistakes like \"apporve\", \"approv\", \"aprove\", \"rejecct\", \"rejct\", etc.).\nThey may also optionally include:\n- Number of interview rounds (e.g. \"2 rounds\", \"3round\", \"2 rnd\")\n- Interviewer email (e.g. \"interviewer: tech@drcsystems.com\", \"INTRVIEWER: hr@drcsystems.com\")\n\nInstructions:\n- Detect the intent even with typos, abbreviations, or mixed case\n- Extract total_rounds as integer (default 2 if not mentioned, min 2 max 4)\n- Extract interviewer_email if mentioned (default \"hr@drcsystems.com\" if not found)\n- If no reply exists (messages.length <= 1), set reply_found to false\n- Return ONLY valid JSON. No markdown. No code blocks. No explanations.\n\nReturn EXACTLY this JSON:\n{\n  \"reply_found\": true,\n  \"action\": \"approve\",\n  \"total_rounds\": 2,\n  \"interviewer_email\": \"hr@drcsystems.com\",\n  \"raw_text\": \"\",\n  \"confidence\": \"high\"\n}\n\naction must be exactly: \"approve\", \"reject\", or \"unknown\"\nconfidence must be: \"high\", \"medium\", or \"low\"\nIf reply_found is false, set action to \"unknown\", total_rounds to 2, interviewer_email to \"hr@drcsystems.com\""
             }
           ]
         },
@@ -3029,7 +3245,7 @@
     },
     {
       "parameters": {
-        "jsCode": "\nconst raw = $input.first().json.candidates?.[0]?.content?.parts?.[0]?.text || '{}';\nlet parsed;\ntry { parsed = JSON.parse(raw); } catch(e) { parsed = {}; }\n\nconst saved = $('Save HR Email Thread ID').item.json;\n\nreturn [{\n  json: {\n    reply_found:       parsed.reply_found !== false,\n    action:            parsed.action || 'unknown',\n    total_rounds:      Math.min(Math.max(parseInt(parsed.total_rounds) || 2, 2), 4),\n    interviewer_email: parsed.interviewer_email || 'hr@drcsystems.com',\n    clean_reply:       parsed.raw_text || '',\n    confidence:        parsed.confidence || 'low',\n    thread_id:         saved.thread_id,\n    cand_id:           saved.cand_id,\n    cand_email:        saved.cand_email,\n    cand_name:         saved.cand_name,\n    total_messages:    $('Fetch HR Reply Thread').first().json.messages?.length || 0\n  }\n}];\n"
+        "jsCode": "\nconst raw = $input.first().json.candidates?.[0]?.content?.parts?.[0]?.text || '{}';\nlet parsed;\ntry { parsed = JSON.parse(raw); } catch(e) { parsed = {}; }\n\nconst saved = $('Save HR Email Thread ID').item.json;\nconst action = parsed.action || 'unknown';\n\n// If the reply couldn't be confidently read as approve/reject, treat it as\n// \"no valid reply yet\" rather than silently routing the candidate to\n// rejection — this lets the polling loop keep waiting (and the existing\n// 12-hour Loop Guard timeout will flag it for manual review if HR never\n// sends a clear answer).\nconst reply_found = parsed.reply_found !== false && (action === 'approve' || action === 'reject');\n\n// Carry the Loop Guard's attempt counter forward — none of the nodes\n// between here and there preserve it on their own, so without this the\n// 12-hour timeout in \"Loop Guard – HR Reply\" never actually increments.\nlet hr_reply_attempts = 0;\ntry { hr_reply_attempts = $('Loop Guard – HR Reply').first().json.hr_reply_attempts || 0; } catch (e) {}\n\nreturn [{\n  json: {\n    reply_found,\n    action,\n    hr_reply_attempts,\n    total_rounds:      Math.min(Math.max(parseInt(parsed.total_rounds) || 2, 2), 4),\n    interviewer_email: parsed.interviewer_email || 'hr@drcsystems.com',\n    clean_reply:       parsed.raw_text || '',\n    confidence:        parsed.confidence || 'low',\n    thread_id:         saved.thread_id,\n    cand_id:           saved.cand_id,\n    cand_email:        saved.cand_email,\n    cand_name:         saved.cand_name,\n    total_messages:    $('Fetch HR Reply Thread').first().json.messages?.length || 0\n  }\n}];\n"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -3042,7 +3258,7 @@
     },
     {
       "parameters": {
-        "jsCode": "\nconst raw = $input.first().json.candidates?.[0]?.content?.parts?.[0]?.text || '{}';\nlet parsed;\ntry { parsed = JSON.parse(raw); } catch(e) { parsed = {}; }\n\nconst info = $('Save Slot Email Thread ID').first().json;\n\nreturn [{\n  json: {\n    reply_found:         parsed.reply_found !== false && !!(parsed.slot1 || parsed.slot2 || parsed.slot3),\n    slot1:               parsed.slot1 || '',\n    slot2:               parsed.slot2 || '',\n    slot3:               parsed.slot3 || '',\n    slots:               [parsed.slot1, parsed.slot2, parsed.slot3].filter(Boolean),\n    confidence:          parsed.confidence || 'low',\n    cand_id:             info.cand_id,\n    cand_email:          info.cand_email,\n    cand_name:           info.cand_name,\n    total_rounds:        info.total_rounds,\n    current_round:       info.current_round,\n    interviewer_email:   info.interviewer_email,\n    role:                info.role,\n    cand_slot_thread_id: info.cand_slot_thread_id\n  }\n}];\n"
+        "jsCode": "\nconst raw = $input.first().json.candidates?.[0]?.content?.parts?.[0]?.text || '{}';\nlet parsed;\ntry { parsed = JSON.parse(raw); } catch(e) { parsed = {}; }\n\nconst info = $('Save Slot Email Thread ID').first().json;\n\nlet slot_attempts = 0;\ntry { slot_attempts = $('Loop Guard – Candidate Slots').first().json.slot_attempts || 0; } catch (e) {}\n\nreturn [{\n  json: {\n    reply_found:         parsed.reply_found !== false && !!(parsed.slot1 || parsed.slot2 || parsed.slot3),\n    slot_attempts,\n    slot1:               parsed.slot1 || '',\n    slot2:               parsed.slot2 || '',\n    slot3:               parsed.slot3 || '',\n    slots:               [parsed.slot1, parsed.slot2, parsed.slot3].filter(Boolean),\n    confidence:          parsed.confidence || 'low',\n    cand_id:             info.cand_id,\n    cand_email:          info.cand_email,\n    cand_name:           info.cand_name,\n    total_rounds:        info.total_rounds,\n    current_round:       info.current_round,\n    interviewer_email:   info.interviewer_email,\n    role:                info.role,\n    cand_slot_thread_id: info.cand_slot_thread_id\n  }\n}];\n"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -3055,7 +3271,7 @@
     },
     {
       "parameters": {
-        "jsCode": "\nconst raw = $input.first().json.candidates?.[0]?.content?.parts?.[0]?.text || '{}';\nlet parsed;\ntry { parsed = JSON.parse(raw); } catch(e) { parsed = {}; }\n\nconst slots = {\n  '1': $('Save Slot Pick Thread ID').first().json.slot1,\n  '2': $('Save Slot Pick Thread ID').first().json.slot2,\n  '3': $('Save Slot Pick Thread ID').first().json.slot3\n};\n\nconst num = String(parsed.chosen_slot_number || '');\nconst chosen_slot = slots[num] || null;\n\nreturn [{ json: {\n  reply_found:       parsed.reply_found !== false && !!chosen_slot,\n  chosen_slot,\n  chosen_slot_number: num,\n  interviewer_email:  parsed.interviewer_email || $('Save Slot Pick Thread ID').first().json.interviewer_email,\n  confidence:         parsed.confidence || 'low',\n  cand_id:            $('Save Slot Pick Thread ID').first().json.cand_id,\n  cand_email:         $('Save Slot Pick Thread ID').first().json.cand_email,\n  cand_name:          $('Save Slot Pick Thread ID').first().json.cand_name,\n  total_rounds:       $('Save Slot Pick Thread ID').first().json.total_rounds,\n  current_round:      $('Save Slot Pick Thread ID').first().json.current_round,\n  role:               $('Save Slot Pick Thread ID').first().json.role\n}}];\n"
+        "jsCode": "\nconst raw = $input.first().json.candidates?.[0]?.content?.parts?.[0]?.text || '{}';\nlet parsed;\ntry { parsed = JSON.parse(raw); } catch(e) { parsed = {}; }\n\nconst slots = {\n  '1': $('Save Slot Pick Thread ID').first().json.slot1,\n  '2': $('Save Slot Pick Thread ID').first().json.slot2,\n  '3': $('Save Slot Pick Thread ID').first().json.slot3\n};\n\nconst num = String(parsed.chosen_slot_number || '');\nconst chosen_slot = slots[num] || null;\n\n// Slots are quoted to candidates/HR as \"DD-Mon-YYYY HH:MM (IST)\" for readability,\n// but the Calendar node needs real ISO 8601 datetimes — parse it explicitly\n// rather than relying on Date() to guess the format.\nfunction parseSlotToDate(slotStr) {\n  if (!slotStr) return null;\n  const match = String(slotStr).match(/(\\d{1,2})-(\\w{3})-(\\d{4})\\s+(\\d{1,2}):(\\d{2})/);\n  if (!match) return null;\n  const months = { Jan:0, Feb:1, Mar:2, Apr:3, May:4, Jun:5, Jul:6, Aug:7, Sep:8, Oct:9, Nov:10, Dec:11 };\n  const [, day, mon, year, hour, min] = match;\n  if (!(mon in months)) return null;\n  // Slot times are always quoted in IST (UTC+5:30); build the UTC instant directly.\n  const utcMs = Date.UTC(Number(year), months[mon], Number(day), Number(hour) - 5, Number(min) - 30);\n  return new Date(utcMs);\n}\n\n// Round 1 = 30 min, round 2 = 60 min, round 3+ = 45 min (matches the durations\n// already quoted to candidates in \"Email Candidate – Interview Confirmed\").\nfunction durationMinutesForRound(round) {\n  if (round === 1) return 30;\n  if (round === 2) return 60;\n  return 45;\n}\n\nconst current_round = $('Save Slot Pick Thread ID').first().json.current_round;\nconst chosenDate = parseSlotToDate(chosen_slot);\n\nlet slot_pick_attempts = 0;\ntry { slot_pick_attempts = $('Loop Guard – HR Slot Pick').first().json.slot_pick_attempts || 0; } catch (e) {}\nconst chosen_slot_start_iso = chosenDate ? chosenDate.toISOString() : null;\nconst chosen_slot_end_iso = chosenDate\n  ? new Date(chosenDate.getTime() + durationMinutesForRound(current_round) * 60000).toISOString()\n  : null;\n\nreturn [{ json: {\n  reply_found:          parsed.reply_found !== false && !!chosen_slot,\n  slot_pick_attempts,\n  chosen_slot,\n  chosen_slot_number:   num,\n  chosen_slot_start_iso,\n  chosen_slot_end_iso,\n  interviewer_email:    parsed.interviewer_email || $('Save Slot Pick Thread ID').first().json.interviewer_email,\n  confidence:           parsed.confidence || 'low',\n  cand_id:              $('Save Slot Pick Thread ID').first().json.cand_id,\n  cand_email:           $('Save Slot Pick Thread ID').first().json.cand_email,\n  cand_name:            $('Save Slot Pick Thread ID').first().json.cand_name,\n  total_rounds:         $('Save Slot Pick Thread ID').first().json.total_rounds,\n  current_round,\n  role:                 $('Save Slot Pick Thread ID').first().json.role\n}}];\n"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -3068,7 +3284,7 @@
     },
     {
       "parameters": {
-        "jsCode": "\nconst raw = $input.first().json.candidates?.[0]?.content?.parts?.[0]?.text || '{}';\nlet parsed;\ntry { parsed = JSON.parse(raw); } catch(e) { parsed = {}; }\n\nconst t = $('Save Result Email Thread ID').first().json;\n\nreturn [{ json: {\n  reply_found:       parsed.reply_found !== false && parsed.result !== 'unknown',\n  result:            parsed.result || 'unknown',\n  feedback:          parsed.feedback || '',\n  confidence:        parsed.confidence || 'low',\n  cand_id:           t.cand_id,\n  cand_email:        t.cand_email,\n  cand_name:         t.cand_name,\n  total_rounds:      parseInt(t.total_rounds, 10),\n  current_round:     parseInt(t.current_round, 10),\n  interviewer_email: t.interviewer_email,\n  role:              t.role,\n  chosen_slot:       t.chosen_slot\n}}];\n"
+        "jsCode": "\nconst raw = $input.first().json.candidates?.[0]?.content?.parts?.[0]?.text || '{}';\nlet parsed;\ntry { parsed = JSON.parse(raw); } catch(e) { parsed = {}; }\n\nconst t = $('Save Result Email Thread ID').first().json;\n\nlet result_attempts = 0;\ntry { result_attempts = $('Loop Guard – Round Result').first().json.result_attempts || 0; } catch (e) {}\n\nreturn [{ json: {\n  reply_found:       parsed.reply_found !== false && parsed.result !== 'unknown',\n  result_attempts,\n  result:            parsed.result || 'unknown',\n  feedback:          parsed.feedback || '',\n  confidence:        parsed.confidence || 'low',\n  cand_id:           t.cand_id,\n  cand_email:        t.cand_email,\n  cand_name:         t.cand_name,\n  total_rounds:      parseInt(t.total_rounds, 10),\n  current_round:     parseInt(t.current_round, 10),\n  interviewer_email: t.interviewer_email,\n  role:              t.role,\n  chosen_slot:       t.chosen_slot\n}}];\n"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -3255,7 +3471,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const j = $input.first().json;\nconst attempts = (j.hr_reply_attempts || 0) + 1;\nif (attempts > 360) {{\n  throw new Error('TIMEOUT: HR has not replied to approval request after 12 hours. Check manually.');\n}}\nreturn [{{ json: {{ ...j, hr_reply_attempts: attempts }} }}];\n"
+        "jsCode": "const j = $input.first().json;\nconst attempts = (j.hr_reply_attempts || 0) + 1;\nif (attempts > 360) {\n  throw new Error('TIMEOUT: HR has not replied to approval request after 12 hours. Check manually.');\n}\nreturn [{ json: { ...j, hr_reply_attempts: attempts } }];\n"
       },
       "name": "Loop Guard – HR Reply",
       "id": "0e848f3b-3745-4ea0-b429-c24b89b8e02a",
@@ -3269,7 +3485,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const j = $input.first().json;\nconst attempts = (j.slot_attempts || 0) + 1;\nif (attempts > 360) {{\n  throw new Error('TIMEOUT: Candidate has not replied with slots after 12 hours.');\n}}\nreturn [{{ json: {{ ...j, slot_attempts: attempts }} }}];\n"
+        "jsCode": "const j = $input.first().json;\nconst attempts = (j.slot_attempts || 0) + 1;\nif (attempts > 360) {\n  throw new Error('TIMEOUT: Candidate has not replied with slots after 12 hours.');\n}\nreturn [{ json: { ...j, slot_attempts: attempts } }];\n"
       },
       "name": "Loop Guard – Candidate Slots",
       "id": "7874bc28-75bf-4c13-9cfe-d81c35b2ed43",
@@ -3283,7 +3499,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const j = $input.first().json;\nconst attempts = (j.slot_pick_attempts || 0) + 1;\nif (attempts > 360) {{\n  throw new Error('TIMEOUT: HR has not picked a slot after 12 hours.');\n}}\nreturn [{{ json: {{ ...j, slot_pick_attempts: attempts }} }}];\n"
+        "jsCode": "const j = $input.first().json;\nconst attempts = (j.slot_pick_attempts || 0) + 1;\nif (attempts > 360) {\n  throw new Error('TIMEOUT: HR has not picked a slot after 12 hours.');\n}\nreturn [{ json: { ...j, slot_pick_attempts: attempts } }];\n"
       },
       "name": "Loop Guard – HR Slot Pick",
       "id": "f1052a07-44ee-4914-b523-cdff6dd21189",
@@ -3297,7 +3513,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const j = $input.first().json;\nconst attempts = (j.result_attempts || 0) + 1;\nif (attempts > 360) {{\n  throw new Error('TIMEOUT: Interviewer has not submitted result after 12 hours.');\n}}\nreturn [{{ json: {{ ...j, result_attempts: attempts }} }}];\n"
+        "jsCode": "const j = $input.first().json;\nconst attempts = (j.result_attempts || 0) + 1;\nif (attempts > 360) {\n  throw new Error('TIMEOUT: Interviewer has not submitted result after 12 hours.');\n}\nreturn [{ json: { ...j, result_attempts: attempts } }];\n"
       },
       "name": "Loop Guard – Round Result",
       "id": "226ea9e5-3e5f-457d-9227-6b864d5d008b",
@@ -3402,6 +3618,17 @@
       ]
     },
     "Upload Resume to Drive": {
+      "main": [
+        [
+          {
+            "node": "Share Resume on Drive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Share Resume on Drive": {
       "main": [
         [
           {
@@ -3565,7 +3792,36 @@
       "main": [
         [
           {
+            "node": "Has New HR Reply?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has New HR Reply?": {
+      "main": [
+        [
+          {
             "node": "AI – Parse HR Approval Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skip AI – No New HR Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skip AI – No New HR Reply": {
+      "main": [
+        [
+          {
+            "node": "HR Replied?",
             "type": "main",
             "index": 0
           }
@@ -3715,7 +3971,36 @@
       "main": [
         [
           {
+            "node": "Has New Candidate Reply?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has New Candidate Reply?": {
+      "main": [
+        [
+          {
             "node": "AI – Parse Candidate Slots",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skip AI – No New Candidate Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skip AI – No New Candidate Reply": {
+      "main": [
+        [
+          {
+            "node": "Candidate Replied with Slots?",
             "type": "main",
             "index": 0
           }
@@ -3799,7 +4084,36 @@
       "main": [
         [
           {
+            "node": "Has New HR Slot-Pick Reply?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has New HR Slot-Pick Reply?": {
+      "main": [
+        [
+          {
             "node": "AI – Parse HR Slot Pick",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skip AI – No New Slot-Pick Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skip AI – No New Slot-Pick Reply": {
+      "main": [
+        [
+          {
+            "node": "HR Picked a Slot?",
             "type": "main",
             "index": 0
           }
@@ -3894,7 +4208,36 @@
       "main": [
         [
           {
+            "node": "Has New Interviewer Reply?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has New Interviewer Reply?": {
+      "main": [
+        [
+          {
             "node": "AI – Parse Round Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skip AI – No New Interviewer Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skip AI – No New Interviewer Reply": {
+      "main": [
+        [
+          {
+            "node": "Interviewer Replied with Result?",
             "type": "main",
             "index": 0
           }
